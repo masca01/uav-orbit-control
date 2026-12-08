@@ -30,8 +30,8 @@ T_LAP = 2 * np.pi / OMEGA
 FIRE = np.array([2000.0, 150.0])
 
 # ---------------- model and linearization ----------------
-# states x = [V, gamma, h, d, e_chi], inputs u = [T, CL, phi], wind [w_n, w_t]
-V, gam, h, d, e, T, CL, phi, wn, wt = sp.symbols('V gamma h d e_chi T C_L phi w_n w_t')
+# states x = [V, gamma, h, d, e_chi], inputs u = [T, CL, phi], wind [W_n, W_t]
+V, gam, h, d, e, T, CL, phi, wn, wt = sp.symbols('V gamma h d e_chi T C_L phi W_n W_t')
 L = 0.5 * rho * V**2 * S * CL
 D = 0.5 * rho * V**2 * S * (CD0 + K * CL**2)
 f = sp.Matrix([(T - D) / m - g * sp.sin(gam),
@@ -137,14 +137,11 @@ lap1 = t < T_LAP
 lap3 = t >= 2 * T_LAP
 for name, Kc in ctrl.items():
     x, du = sim[name]
-    G = ct.ss(Aa - Ba @ Kc, Ea, np.eye(8)[3:4], 0)        # wind -> d
-    Gj = np.asarray(G(1j * OMEGA)).reshape(2)
     effort = np.sum((du / umax[:, None])**2, axis=0)
     print(f'\n{name}:')
     print('  settling d < 2 m: %.1f s   overshoot %.2f m' % (t[lap1][np.abs(x[3][lap1]) > 2][-1], -x[3][lap1].min()))
     print('  settling h < 1 m: %.1f s' % t[lap1][np.abs(x[2][lap1]) > 1][-1])
-    print('  max |d| lap 3: %.2f m   predicted W|G_W(j w_o)|: %.2f m   RMS d wind: %.2f m'
-          % (np.abs(x[3][lap3]).max(), W * abs(1j * Gj[0] + Gj[1]), np.sqrt(np.mean(x[3][on]**2))))
+    print('  max |d| lap 3: %.2f m   RMS d wind: %.2f m' % (np.abs(x[3][lap3]).max(), np.sqrt(np.mean(x[3][on]**2))))
     print('  max |dh|, |dV| in wind: %.3f m, %.3f m/s' % (np.abs(x[2][on]).max(), np.abs(x[0][on]).max()))
     print('  T: %.1f to %.1f N   CL: %.2f to %.2f   phi: %.0f to %.0f deg   bank change in wind: %.1f deg'
           % ((T0 + du[0]).min(), (T0 + du[0]).max(), (CL0 + du[1]).min(), (CL0 + du[1]).max(),
@@ -159,12 +156,8 @@ for name, Kc in ctrl.items():
     Lj = np.asarray(ct.ss(Aa, Ba @ Minv, M @ Kc, 0)(1j * w))     # loop broken at the inputs w
     sig = np.array([np.linalg.svd(np.linalg.inv(np.eye(3) + Lj[:, :, i]), compute_uv=False)[0]
                     for i in range(len(w))])
-    G = ct.ss(Aa - Ba @ Kc, Ea, np.eye(8)[3:4], 0)
-    Gw = np.asarray(G(1j * w))
-    Gw = np.abs(1j * Gw[0, 0] + Gw[0, 1])
-    G0 = np.asarray(G(1j * OMEGA)).reshape(2)
-    freq[name] = (sig, Gw)
-    print(f'\n{name}: peak sigma(S) = %.2f   |G_W(j w_o)| = %.2f' % (sig.max(), abs(1j * G0[0] + G0[1])))
+    freq[name] = sig
+    print(f'\n{name}: peak sigma(S) = %.2f' % sig.max())
     # one loop open, the other two closed
     for k, loop in enumerate(['speed', 'altitude', 'lateral']):
         o = [j for j in range(3) if j != k]
@@ -270,8 +263,8 @@ for vec, col in [(Wv, 'tab:blue'), (wtv * tv, '#cc0033'), (wnv * nv, '#cc0033')]
 ax.plot([p[0] + wtv * tv[0], p[0] + Wv[0]], [p[1] + wtv * tv[1], p[1] + Wv[1]], ':', color='0.6', lw=0.6)
 ax.plot([p[0] + wnv * nv[0], p[0] + Wv[0]], [p[1] + wnv * nv[1], p[1] + Wv[1]], ':', color='0.6', lw=0.6)
 ax.text(*(p + Wv + [0.05, -0.07]), 'wind $W$', fontsize=7, color='tab:blue')
-ax.text(*(p + wtv * tv + [0.05, -0.08]), r'$w_t=W\cos\theta$', fontsize=7, color='#cc0033')
-ax.text(*(p + wnv * nv + [-0.1, -0.12]), r'$w_n=-W\sin\theta$', fontsize=7, color='#cc0033', ha='right')
+ax.text(*(p + wtv * tv + [0.05, -0.08]), r'$W_t=W\cos\theta$', fontsize=7, color='#cc0033')
+ax.text(*(p + wnv * nv + [-0.1, -0.12]), r'$W_n=-W\sin\theta$', fontsize=7, color='#cc0033', ha='right')
 ax.plot(*p, 'ko', ms=4)
 ax.text(p[0] + 0.05, p[1] - 0.13, 'UAV', fontsize=7)
 ax.set_aspect('equal'); ax.set_xlim(-1.1, 1.75); ax.set_ylim(-1.12, 0.75); ax.axis('off')
@@ -353,16 +346,11 @@ axs[0].legend(ncol=3, loc='lower center', bbox_to_anchor=(0.5, 1.0), frameon=Fal
 save(fig, 'inputs.pdf')
 
 # frequency domain
-fig, axs = plt.subplots(2, 1, figsize=(COL, 2.8), sharex=True)
+fig, ax = plt.subplots(figsize=(COL, 1.6))
 for name in ctrl:
-    axs[0].loglog(w, freq[name][1], styles[name], color=colors[name], label=labels[name])
-    axs[1].loglog(w, freq[name][0], styles[name], color=colors[name])
-for ax in axs:
-    ax.axvline(OMEGA, color='k', lw=0.6, ls=':')
-axs[0].text(OMEGA * 1.15, 2e-3, r'$\omega_o = V_0/R$', fontsize=7)
-axs[0].set_ylabel(r'$|G_W(j\omega)|$ [s]'); axs[0].set_ylim(1e-3, 20)
-axs[1].set_ylabel(r'$\bar\sigma(S(j\omega))$'); axs[1].set_xlabel(r'$\omega$ [rad/s]')
-axs[1].legend(*axs[0].get_legend_handles_labels(), loc='lower right')
+    ax.loglog(w, freq[name], styles[name], color=colors[name], label=labels[name])
+ax.set_ylabel(r'$\bar\sigma(S(j\omega))$'); ax.set_xlabel(r'$\omega$ [rad/s]')
+ax.legend(loc='lower right')
 save(fig, 'frequency.pdf')
 print('\nfigures saved in', out)
 
